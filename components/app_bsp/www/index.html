@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>RLCD 桌面时钟 · 设备设置</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 0 0 90px 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f2f3f5; color: #1a1a1a; font-size: 15px;
+  }
+  header {
+    background: #1a1a1a; color: #fff; padding: 14px 18px 0;
+    position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .5px; }
+  header p { margin: 4px 0 10px; font-size: 12px; color: #9a9a9a; }
+  .tabs { display: flex; gap: 22px; }
+  .tab {
+    border: 0; background: none; color: #9a9a9a; font-family: inherit;
+    font-size: 14px; padding: 9px 2px 11px; position: relative;
+  }
+  .tab.active { color: #fff; font-weight: 600; }
+  .tab.active::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    background: #fff; border-radius: 2px;
+  }
+
+  .wrap { padding: 14px; }
+  .pane { display: none; }
+  .pane.on { display: block; }
+  .banner {
+    border-radius: 10px; padding: 12px 14px; font-size: 14px; margin-bottom: 14px;
+    background: #e8eaed; color: #333; border: 1px solid #dcdfe3; line-height: 1.5;
+  }
+  .banner.ok { background: #e6f7ec; border-color: #b7e4c7; color: #1b7f45; }
+  .banner.err { background: #fdeaea; border-color: #f5c2c2; color: #b3261e; }
+  .banner.busy { background: #fff6e5; border-color: #f3dcae; color: #8a5a00; }
+  .card { background: #fff; border-radius: 12px; margin-bottom: 14px; overflow: hidden;
+          box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .card h2 {
+    margin: 0; padding: 12px 14px; font-size: 13px; font-weight: 600; color: #666;
+    border-bottom: 1px solid #f0f1f3; display: flex; justify-content: space-between;
+    align-items: center; letter-spacing: .5px;
+  }
+  .card h2 button {
+    border: 0; background: #eef0f3; color: #333; font-size: 12px; padding: 6px 12px;
+    border-radius: 14px; font-weight: 500;
+  }
+  .card h2 button:active { background: #e0e3e8; }
+  .item {
+    display: flex; align-items: center; padding: 13px 14px; border-bottom: 1px solid #f5f6f7;
+  }
+  .item:last-child { border-bottom: 0; }
+  .item.sel { background: #f0f7ff; }
+  .item .idx { flex: 0 0 20px; color: #bbb; font-size: 12px; }
+  .item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .code { font-size: 12px; color: #999; margin-left: 8px; }
+  .item .meta { font-size: 12px; color: #999; margin-left: 8px; }
+  .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; margin-right: 8px; }
+  .bars i { width: 3px; background: #ccc; border-radius: 1px; }
+  .bars i.on { background: #1a1a1a; }
+  .lock { font-size: 12px; color: #888; margin-right: 6px; }
+  .empty { padding: 22px; text-align: center; color: #999; font-size: 13px; }
+  .del { border: 0; background: transparent; color: #b3261e; font-size: 12px; padding: 6px; }
+  .item .ops { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .item .mv {
+    width: 30px; height: 30px; border: 1px solid #dcdfe3; background: #fff; border-radius: 8px;
+    color: #333; font-size: 14px; line-height: 1; padding: 0; font-family: inherit;
+  }
+  .item .mv[disabled] { color: #cfd3d9; border-color: #eef0f3; }
+  .item .mv:active:not([disabled]) { background: #f0f1f3; }
+  .field { padding: 14px; }
+  .field label { display: block; font-size: 12px; color: #666; margin-bottom: 8px; }
+  .pwd-row { display: flex; gap: 8px; }
+  .pwd-row input {
+    flex: 1; min-width: 0; height: 44px; border: 1px solid #dcdfe3; border-radius: 10px; padding: 0 12px;
+    font-size: 16px; outline: none; background: #fff; font-family: inherit;
+  }
+  .pwd-row input.code-input { flex: 0 0 110px; }
+  .pwd-row input:focus { border-color: #1a1a1a; }
+  .toggle {
+    width: 52px; border: 1px solid #dcdfe3; background: #fff; border-radius: 10px;
+    font-size: 13px; color: #333;
+  }
+  .add-btn {
+    width: 100%; height: 44px; margin-top: 10px; border: 1px dashed #c9ccd2; background: #fafbfc;
+    border-radius: 10px; color: #333; font-size: 14px; font-family: inherit;
+  }
+  .add-btn:active { background: #f0f1f3; }
+  .tips { font-size: 12px; color: #999; margin-top: 8px; line-height: 1.5; }
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 14px env(safe-area-inset-bottom);
+    background: rgba(242,243,245,.96); border-top: 1px solid #e3e5e8;
+  }
+  .btn {
+    width: 100%; height: 48px; border: 0; border-radius: 12px; background: #1a1a1a; color: #fff;
+    font-size: 16px; font-weight: 600; letter-spacing: 1px; font-family: inherit;
+  }
+  .btn:disabled { background: #b9bcc1; }
+  .btn:active:not(:disabled) { background: #000; }
+  .btn.hidden, .hidden { display: none; }
+  .spin {
+    display: inline-block; width: 13px; height: 13px; border: 2px solid currentColor;
+    border-right-color: transparent; border-radius: 50%; animation: r .8s linear infinite;
+    vertical-align: -2px; margin-right: 6px;
+  }
+  @keyframes r { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>设备设置</h1>
+  <p>RLCD 桌面时钟 · 网络与股票</p>
+  <div class="tabs">
+    <button class="tab active" id="tabNet" type="button">网络设置</button>
+    <button class="tab" id="tabStock" type="button">股票设置</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <!-- ================= 网络设置 ================= -->
+  <div class="pane on" id="paneNet">
+    <div class="banner" id="banner">请选择下面的 WiFi 并输入密码</div>
+
+    <div class="card" id="savedCard" style="display:none">
+      <h2>已保存的网络</h2>
+      <div id="savedList"></div>
+    </div>
+
+    <div class="card">
+      <h2>附近的 WiFi <button id="btnScan" type="button">重新扫描</button></h2>
+      <div id="scanList"><div class="empty">正在扫描…</div></div>
+    </div>
+
+    <div class="card">
+      <h2>连接设置</h2>
+      <div class="field">
+        <label>已选择的网络</label>
+        <div id="selSsid" class="item" style="padding:0;border:0;color:#999">未选择</div>
+        <div class="pwd-row" style="margin-top:12px">
+          <input id="pwd" type="password" placeholder="WiFi 密码（开放网络可留空）"
+                 autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="toggle" id="btnToggle" type="button">显示</button>
+        </div>
+        <div class="tips">WPA2 密码长度 8~63 位；选择已保存的网络可留空密码。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 股票设置 ================= -->
+  <div class="pane" id="paneStock">
+    <div class="banner" id="stockBanner">添加要显示的股票，保存后设备端立即刷新</div>
+
+    <div class="card">
+      <h2>已添加的股票 <span id="stockCount" style="font-size:12px;color:#999">0 / 6</span></h2>
+      <div id="stockList"><div class="empty">暂无股票</div></div>
+    </div>
+
+    <div class="card">
+      <h2>添加股票</h2>
+      <div class="field">
+        <div class="pwd-row">
+          <input id="stkName" type="text" placeholder="股票名称，如 贵州茅台" maxlength="8"
+                 autocomplete="off" autocapitalize="off" spellcheck="false">
+          <input id="stkCode" class="code-input" type="text" placeholder="600519" maxlength="8"
+                 inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </div>
+        <button class="add-btn" id="btnAddStock" type="button">+ 添加到列表</button>
+        <div class="tips">
+          最多 8 只，用 ↑ ↓ 调整设备端显示顺序；代码为 5~6 位数字；指数请加前缀，如 sh000001（上证指数）、sz399001（深证成指）。
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <button class="btn" id="btnConnect" disabled>确定</button>
+  <button class="btn hidden" id="btnSaveStock">保存到开发板</button>
+</footer>
+
+<script>
+(function () {
+  var MAX_STOCK = 8;
+  var state = { tab: 'net', ssid: '', lock: true, busy: false, poll: null, stocks: [], stockBusy: false };
+
+  var elBanner = document.getElementById('banner');
+  var elScanList = document.getElementById('scanList');
+  var elSavedCard = document.getElementById('savedCard');
+  var elSavedList = document.getElementById('savedList');
+  var elSel = document.getElementById('selSsid');
+  var elPwd = document.getElementById('pwd');
+  var btnScan = document.getElementById('btnScan');
+  var btnToggle = document.getElementById('btnToggle');
+  var btnConnect = document.getElementById('btnConnect');
+
+  var elStockBanner = document.getElementById('stockBanner');
+  var elStockList = document.getElementById('stockList');
+  var elStockCount = document.getElementById('stockCount');
+  var elStkName = document.getElementById('stkName');
+  var elStkCode = document.getElementById('stkCode');
+  var btnAddStock = document.getElementById('btnAddStock');
+  var btnSaveStock = document.getElementById('btnSaveStock');
+
+  function setBanner(el, text, cls) {
+    el.textContent = text;
+    el.className = 'banner' + (cls ? ' ' + cls : '');
+  }
+
+  function api(url, options) {
+    return fetch(url, options).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        body.__status = r.status;
+        return body;
+      });
+    });
+  }
+
+  /* ------------------------- Tab 切换 ------------------------- */
+  function switchTab(tab) {
+    state.tab = tab;
+    document.getElementById('tabNet').className = 'tab' + (tab === 'net' ? ' active' : '');
+    document.getElementById('tabStock').className = 'tab' + (tab === 'stock' ? ' active' : '');
+    document.getElementById('paneNet').className = 'pane' + (tab === 'net' ? ' on' : '');
+    document.getElementById('paneStock').className = 'pane' + (tab === 'stock' ? ' on' : '');
+    btnConnect.classList.toggle('hidden', tab !== 'net');
+    btnSaveStock.classList.toggle('hidden', tab !== 'stock');
+  }
+
+  /* ------------------------- WiFi ------------------------- */
+  function barsHtml(rssi) {
+    var level = rssi > -55 ? 4 : rssi > -67 ? 3 : rssi > -77 ? 2 : 1;
+    var html = '<span class="bars">';
+    for (var i = 1; i <= 4; i++) {
+      html += '<i class="' + (i <= level ? 'on' : '') + '" style="height:' + (i * 3 + 2) + 'px"></i>';
+    }
+    return html + '</span>';
+  }
+
+  function selectRow(el, ssid, lock) {
+    state.ssid = ssid;
+    state.lock = lock;
+    elSel.textContent = ssid;
+    elSel.style.color = '#1a1a1a';
+    elPwd.placeholder = lock ? '请输入 WiFi 密码' : '开放网络，无需密码';
+    btnConnect.disabled = state.busy;
+    var rows = document.querySelectorAll('.item.sel');
+    for (var i = 0; i < rows.length; i++) { rows[i].classList.remove('sel'); }
+    el.classList.add('sel');
+  }
+
+  function renderScan(list) {
+    if (!list || !list.length) {
+      elScanList.innerHTML = '<div class="empty">没有扫描到 WiFi，请点击重新扫描</div>';
+      return;
+    }
+    elScanList.innerHTML = '';
+    list.forEach(function (ap) {
+      var d = document.createElement('div');
+      d.className = 'item';
+      d.innerHTML = barsHtml(ap.rssi) +
+        '<span class="name"></span>' +
+        (ap.lock ? '<span class="lock">🔒</span>' : '') +
+        '<span class="meta">' + ap.rssi + 'dBm</span>';
+      d.querySelector('.name').textContent = ap.ssid;
+      d.addEventListener('click', function () { selectRow(d, ap.ssid, ap.lock); });
+      elScanList.appendChild(d);
+    });
+  }
+
+  function renderSaved(list) {
+    if (!list || !list.length) {
+      elSavedCard.style.display = 'none';
+      return;
+    }
+    elSavedCard.style.display = '';
+    elSavedList.innerHTML = '';
+    list.forEach(function (rec) {
+      var d = document.createElement('div');
+      d.className = 'item';
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = rec.ssid;
+      var del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '删除';
+      del.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (!confirm('删除已保存的「' + rec.ssid + '」？')) { return; }
+        api('/api/forget', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ssid: rec.ssid })
+        }).then(function () {
+          loadSaved();
+          if (state.ssid === rec.ssid) { elPwd.value = ''; }
+        });
+      });
+      d.appendChild(name);
+      d.appendChild(del);
+      d.addEventListener('click', function () { selectRow(d, rec.ssid, true); elPwd.value = ''; });
+      elSavedList.appendChild(d);
+    });
+  }
+
+  function loadSaved() {
+    return api('/api/saved').then(function (res) { renderSaved(res.list); }).catch(function () {});
+  }
+
+  function doScan() {
+    btnScan.disabled = true;
+    btnScan.textContent = '扫描中…';
+    elScanList.innerHTML = '<div class="empty">正在扫描…</div>';
+    return api('/api/scan').then(function (res) {
+      renderScan(res.list);
+    }).catch(function () {
+      elScanList.innerHTML = '<div class="empty">扫描失败，请重试</div>';
+    }).then(function () {
+      btnScan.disabled = false;
+      btnScan.textContent = '重新扫描';
+    });
+  }
+
+  function stopPoll() {
+    if (state.poll) { clearInterval(state.poll); state.poll = null; }
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    btnConnect.disabled = busy || !state.ssid;
+    btnScan.disabled = busy;
+    btnConnect.textContent = busy ? '连接中…' : '确定';
+  }
+
+  function pollStatus() {
+    api('/api/status').then(function (info) {
+      if (info.state === 'connecting') {
+        setBanner(elBanner, '正在连接「' + (info.ssid || state.ssid) + '」，请稍候…', 'busy');
+        return;
+      }
+      stopPoll();
+      setBusy(false);
+      if (info.state === 'success') {
+        setBanner(elBanner, '✓ 连接成功：' + (info.ssid || state.ssid) + ' IP ' + (info.ip || ''), 'ok');
+        btnConnect.disabled = true;
+      } else if (info.state === 'failed') {
+        setBanner(elBanner, '✗ ' + (info.message || '连接失败') + '，请在手机上重新输入密码后重试', 'err');
+      } else {
+        setBanner(elBanner, '请选择下面的 WiFi 并输入密码');
+      }
+    }).catch(function () {});
+  }
+
+  function connect() {
+    if (!state.ssid) { return; }
+    var pwd = elPwd.value;
+    if (pwd && (pwd.length < 8 || pwd.length > 63)) {
+      setBanner(elBanner, '密码长度需为 8~63 位', 'err');
+      return;
+    }
+    setBusy(true);
+    setBanner(elBanner, '正在提交…', 'busy');
+    api('/api/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ssid: state.ssid, password: pwd })
+    }).then(function (res) {
+      if (res.ok) {
+        setBanner(elBanner, '正在连接「' + state.ssid + '」…', 'busy');
+        stopPoll();
+        state.poll = setInterval(pollStatus, 800);
+      } else {
+        setBusy(false);
+        setBanner(elBanner, '✗ ' + (res.message || '提交失败'), 'err');
+      }
+    }).catch(function () {
+      setBusy(false);
+      setBanner(elBanner, '✗ 网络请求失败，请确认手机仍连接着设备热点', 'err');
+    });
+  }
+
+  /* ------------------------- 股票 ------------------------- */
+  function normCode(code) {
+    var c = (code || '').toLowerCase().replace(/\s+/g, '');
+    return c;
+  }
+
+  function codeValid(code) {
+    return /^(sh|sz|bj)?\d{5,6}$/.test(normCode(code));
+  }
+
+  function moveStock(from, to) {
+    if (state.stockBusy) { return; }
+    if (to < 0 || to >= state.stocks.length || from === to) { return; }
+    var tmp = state.stocks[from];
+    state.stocks[from] = state.stocks[to];
+    state.stocks[to] = tmp;
+    renderStocks();
+    setBanner(elStockBanner, '顺序已调整，点击底部保存后生效', 'busy');
+  }
+
+  function renderStocks() {
+    elStockCount.textContent = state.stocks.length + ' / ' + MAX_STOCK;
+    if (!state.stocks.length) {
+      elStockList.innerHTML = '<div class="empty">暂无股票，请在下方添加</div>';
+      updateStockBtn();
+      return;
+    }
+    elStockList.innerHTML = '';
+    state.stocks.forEach(function (s, i) {
+      var d = document.createElement('div');
+      d.className = 'item';
+      var idx = document.createElement('span');
+      idx.className = 'idx';
+      idx.textContent = (i + 1);
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = s.name;
+      var code = document.createElement('span');
+      code.className = 'code';
+      code.textContent = s.code;
+      var up = document.createElement('button');
+      up.className = 'mv';
+      up.type = 'button';
+      up.textContent = '↑';
+      up.disabled = (i === 0);
+      up.addEventListener('click', function () { moveStock(i, i - 1); });
+      var down = document.createElement('button');
+      down.className = 'mv';
+      down.type = 'button';
+      down.textContent = '↓';
+      down.disabled = (i === state.stocks.length - 1);
+      down.addEventListener('click', function () { moveStock(i, i + 1); });
+      var del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '删除';
+      del.addEventListener('click', function () {
+        if (state.stockBusy) { return; }
+        state.stocks.splice(i, 1);
+        renderStocks();
+        setBanner(elStockBanner, '已移除「' + s.name + '」，点击底部保存后生效', 'busy');
+      });
+      var ops = document.createElement('span');
+      ops.className = 'ops';
+      ops.appendChild(up);
+      ops.appendChild(down);
+      ops.appendChild(del);
+      d.appendChild(idx);
+      d.appendChild(name);
+      d.appendChild(code);
+      d.appendChild(ops);
+      elStockList.appendChild(d);
+    });
+    updateStockBtn();
+  }
+
+  function updateStockBtn() {
+    btnSaveStock.disabled = state.stockBusy;
+    btnSaveStock.textContent = state.stockBusy ? '保存中…' : '保存到开发板';
+    btnAddStock.disabled = state.stockBusy || state.stocks.length >= MAX_STOCK;
+  }
+
+  function loadStocks() {
+    return api('/api/stocks').then(function (res) {
+      if (res && res.list) {
+        state.stocks = res.list.map(function (s) {
+          return { name: s.name || '', code: s.code || '' };
+        });
+      } else {
+        state.stocks = [];
+      }
+      renderStocks();
+    }).catch(function () {});
+  }
+
+  function addStock() {
+    if (state.stockBusy) { return; }
+    var name = (elStkName.value || '').trim();
+    var code = normCode(elStkCode.value);
+    if (!name) {
+      setBanner(elStockBanner, '请填写股票名称', 'err');
+      return;
+    }
+    if (!codeValid(code)) {
+      setBanner(elStockBanner, '股票代码应为 5~6 位数字', 'err');
+      return;
+    }
+    if (state.stocks.length >= MAX_STOCK) {
+      setBanner(elStockBanner, '最多只能添加 ' + MAX_STOCK + ' 只股票', 'err');
+      return;
+    }
+    for (var i = 0; i < state.stocks.length; i++) {
+      if (normCode(state.stocks[i].code) === code) {
+        setBanner(elStockBanner, code + ' 已在列表中', 'err');
+        return;
+      }
+    }
+    state.stocks.push({ name: name, code: code });
+    elStkName.value = '';
+    elStkCode.value = '';
+    renderStocks();
+    setBanner(elStockBanner, '已添加「' + name + '」，点击底部保存后下发到设备', 'ok');
+  }
+
+  function saveStocks() {
+    if (state.stockBusy) { return; }
+    state.stockBusy = true;
+    updateStockBtn();
+    setBanner(elStockBanner, '正在下发股票配置…', 'busy');
+    api('/api/stocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ list: state.stocks })
+    }).then(function (res) {
+      state.stockBusy = false;
+      if (res.ok) {
+        setBanner(elStockBanner, '✓ 已保存 ' + state.stocks.length + ' 只股票，设备端行情已刷新', 'ok');
+        loadStocks();
+      } else {
+        setBanner(elStockBanner, '✗ ' + (res.message || '保存失败'), 'err');
+      }
+      updateStockBtn();
+    }).catch(function () {
+      state.stockBusy = false;
+      setBanner(elStockBanner, '✗ 网络请求失败，请确认手机仍连接着设备热点', 'err');
+      updateStockBtn();
+    });
+  }
+
+  /* ------------------------- 事件绑定 ------------------------- */
+  btnScan.addEventListener('click', doScan);
+  btnConnect.addEventListener('click', connect);
+  btnToggle.addEventListener('click', function () {
+    var show = elPwd.type === 'password';
+    elPwd.type = show ? 'text' : 'password';
+    btnToggle.textContent = show ? '隐藏' : '显示';
+  });
+  btnAddStock.addEventListener('click', addStock);
+  btnSaveStock.addEventListener('click', saveStocks);
+  document.getElementById('tabNet').addEventListener('click', function () { switchTab('net'); });
+  document.getElementById('tabStock').addEventListener('click', function () { switchTab('stock'); });
+
+  switchTab('net');
+  loadSaved();
+  doScan();
+  pollStatus();
+  loadStocks();
+})();
+</script>
+</body>
+</html>

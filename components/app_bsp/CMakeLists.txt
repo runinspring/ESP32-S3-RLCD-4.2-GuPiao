@@ -1,0 +1,21 @@
+idf_component_register(
+    SRCS
+    "lvgl_bsp.cpp"
+    "wifi_mgr.cpp"
+    "wifi_store.cpp"
+    "stock_mgr.cpp"
+    "provision.cpp"
+    REQUIRES
+    lvgl
+    esp_wifi
+    esp_event
+    esp_netif
+    esp_http_server
+    esp_http_client
+    nvs_flash
+    esp_timer
+    INCLUDE_DIRS
+    "./"
+    EMBED_TXTFILES
+    "www/index.html"
+)

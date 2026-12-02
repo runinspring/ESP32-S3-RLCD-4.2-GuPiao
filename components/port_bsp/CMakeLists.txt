@@ -1,0 +1,24 @@
+idf_component_register(
+    SRCS
+    "i2c_bsp.cpp"
+    "display_bsp.cpp"
+    "sdcard_bsp.cpp"
+    "adc_bsp.cpp"
+    "button_bsp.c"
+    "./src/multi_button/multi_button.c"
+    "i2c_equipment.cpp"
+    "rtc_bsp.cpp"
+    PRIV_REQUIRES
+    esp_timer
+    REQUIRES
+    esp_driver_i2c
+    esp_driver_spi
+    esp_driver_gpio
+    esp_driver_sdmmc
+    esp_lcd
+    esp_adc
+    fatfs
+    INCLUDE_DIRS
+    "./"
+    "./src/multi_button"
+)

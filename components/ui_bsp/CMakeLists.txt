@@ -1,0 +1,21 @@
+idf_component_register(
+    SRCS
+    "ui_main.cpp"
+    "ui_setup.cpp"
+    "fonts/ui_font_time.c"
+    "fonts/ui_font_title.c"
+    "fonts/ui_font_text.c"
+    "fonts/ui_font_small.c"
+    "fonts/ui_font_price.c"
+    "fonts/ui_font_chg.c"
+    "fonts/ui_font_idx.c"
+    "fonts/ui_font_pct.c"
+    "fonts/ui_font_head.c"
+    "fonts/ui_font_tiny.c"
+    "fonts/ui_font_unit.c"
+    REQUIRES
+    lvgl
+    INCLUDE_DIRS
+    "./"
+    "./fonts"
+)
