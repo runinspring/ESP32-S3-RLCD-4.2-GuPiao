@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <esp_event.h>
 #include <esp_netif.h>
 #include <esp_http_client.h>
@@ -29,6 +30,7 @@
 
 #define SERIES_URL_FMT   "http://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=%s&fields1=f1,f2&fields2=f51,f53&ndays=1&iscr=0"
 #define SERIES_PERIOD_MS (60 * 1000)
+#define SERIES_RETRY_MAX 8
 #define SERIES_BUF_SIZE  12288
 
 /* 左下角固定显示的两只指数 */
@@ -376,7 +378,7 @@ static bool index_fetch_series(int idx)
 
     esp_http_client_config_t cfg = {};
     cfg.url         = url;
-    cfg.timeout_ms  = 8000;
+    cfg.timeout_ms  = 4000; /* 分时数据很小，开机首次连接偶发长时间等待，缩短超时以便快速重试 */
     cfg.buffer_size = 1024;
 
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -386,8 +388,10 @@ static bool index_fetch_series(int idx)
     }
     esp_http_client_set_header(client, "User-Agent", "Mozilla/5.0");
 
-    int total = 0;
-    if (esp_http_client_open(client, 0) == ESP_OK) {
+    int64_t t_start = esp_timer_get_time();
+    int     open_rc = esp_http_client_open(client, 0);
+    int     total   = 0;
+    if (open_rc == ESP_OK) {
         esp_http_client_fetch_headers(client);
         while (total < SERIES_BUF_SIZE - 1) {
             int r = esp_http_client_read(client, buf + total, SERIES_BUF_SIZE - 1 - total);
@@ -402,6 +406,8 @@ static bool index_fetch_series(int idx)
     esp_http_client_cleanup(client);
 
     if (total <= 0) {
+        ESP_LOGW(TAG, "%s series http failed: open=%d len=%d, %lld ms", INDEX_NAME[idx],
+                 open_rc, total, (esp_timer_get_time() - t_start) / 1000);
         free(buf);
         return false;
     }
@@ -410,6 +416,8 @@ static bool index_fetch_series(int idx)
        下标即当天的分钟序号，界面据此把点画到对应时间位置 */
     const char *p = strstr(buf, "\"trends\":[");
     if (p == NULL) {
+        ESP_LOGW(TAG, "%s series no trends key: len=%d, %lld ms", INDEX_NAME[idx], total,
+                 (esp_timer_get_time() - t_start) / 1000);
         free(buf);
         return false;
     }
@@ -430,6 +438,8 @@ static bool index_fetch_series(int idx)
     free(buf);
 
     if (n < 2) {
+        ESP_LOGW(TAG, "%s series too few points: n=%d, %lld ms", INDEX_NAME[idx], n,
+                 (esp_timer_get_time() - t_start) / 1000);
         return false;
     }
 
@@ -474,7 +484,8 @@ static bool index_fetch_series(int idx)
     }
     stock_unlock();
 
-    ESP_LOGI(TAG, "%s series: %d points", INDEX_NAME[idx], n);
+    ESP_LOGI(TAG, "%s series: %d points, %lld ms", INDEX_NAME[idx], n,
+             (esp_timer_get_time() - t_start) / 1000);
     return true;
 }
 
@@ -543,6 +554,7 @@ static esp_err_t stock_fetch_once(void)
     esp_http_client_set_header(client, "User-Agent", "Mozilla/5.0");
     esp_http_client_set_header(client, "Referer", "https://gu.qq.com/");
 
+    int64_t   t_start = esp_timer_get_time();
     int       total = 0;
     esp_err_t err   = esp_http_client_open(client, 0);
     if (err == ESP_OK) {
@@ -560,7 +572,8 @@ static esp_err_t stock_fetch_once(void)
     esp_http_client_cleanup(client);
 
     if (err != ESP_OK || total <= 0) {
-        ESP_LOGW(TAG, "http get failed: %s, len=%d", esp_err_to_name(err), total);
+        ESP_LOGW(TAG, "http get failed: %s, len=%d, %lld ms", esp_err_to_name(err), total,
+                 (esp_timer_get_time() - t_start) / 1000);
         free(buf);
         return (err == ESP_OK) ? ESP_FAIL : err;
     }
@@ -628,6 +641,7 @@ static void stock_task(void *arg)
 {
     TickType_t last_series = 0;
     int        fail_count  = 0;
+    int        series_fail = 0;
 
     for (;;) {
         uint32_t period    = in_trading_session() ? REFRESH_FAST_MS : REFRESH_PERIOD_MS;
@@ -651,12 +665,17 @@ static void stock_task(void *arg)
                     bool ok = true;
                     for (int i = 0; i < INDEX_MAX; i++) {
                         if (!index_fetch_series(i)) {
+                            ESP_LOGW(TAG, "%s series fetch failed", INDEX_NAME[i]);
                             ok = false;
                         }
                     }
                     if (ok) {
                         s_need_series = false;
+                        series_fail   = 0;
                         last_series   = now;
+                    } else if (++series_fail <= SERIES_RETRY_MAX) {
+                        /* 折线首次拉取常因开机后 DNS / 路由未就绪而失败，快速重试，别等一个完整周期 */
+                        period = REFRESH_FAST_MS;
                     }
                 }
             }
