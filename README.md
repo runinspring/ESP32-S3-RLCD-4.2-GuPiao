@@ -12,13 +12,13 @@
 
 ### 图 1　主界面
 
-![主界面](images/main-screen.png)
+![主界面](images/main-screen.jpg)
 
 左栏时间、温湿度与指数分时折线，右栏自选股涨跌幅与最新价。
 
 ### 图 2　设备设置页
 
-![设备设置页](images/setup-screen.png)
+![设备设置页](images/setup-screen.jpg)
 
 按一下 KEY，屏幕即刻显示二维码、热点名称与密码，全程无需电脑。
 

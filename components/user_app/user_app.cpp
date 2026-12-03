@@ -110,37 +110,59 @@ static void time_sync_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/// <summary>开机自动重连已保存的 WiFi（后台任务）</summary>
+/// <summary>开机自动重连已保存的 WiFi（后台任务，失败后退避重试，直到连上）</summary>
 static void wifi_auto_connect_task(void *arg)
 {
-    int count = WifiStore_Count();
-    if (count == 0) {
+    if (WifiStore_Count() == 0) {
         ESP_LOGI(TAG, "no saved wifi, skip auto connect");
         vTaskDelete(NULL);
         return;
     }
 
-    for (int i = 0; i < count; i++) {
-        if (Provision_IsRunning()) {
-            break;  // 用户已进入配网页，停止自动重连
+    for (;;) {
+        /* 已由配网流程连上 */
+        if (WifiMgr_StaConnected()) {
+            vTaskDelete(NULL);
+            return;
         }
-        const wifi_record_t *rec = WifiStore_Get(i);
-        if (rec == NULL || rec->ssid[0] == '\0') {
+        if (Provision_IsRunning()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
 
-        wifi_fail_t fail = WIFI_FAIL_NONE;
-        if (WifiMgr_Connect(rec->ssid, rec->password, 10000, &fail) == ESP_OK) {
-            ESP_LOGI(TAG, "auto connected \"%s\"", rec->ssid);
+        int  count     = WifiStore_Count();
+        bool connected = false;
+
+        for (int i = 0; i < count; i++) {
+            if (Provision_IsRunning() || WifiMgr_StaConnected()) {
+                break;  // 用户已进入配网页 / 已连上，停止自动重连
+            }
+            const wifi_record_t *rec = WifiStore_Get(i);
+            if (rec == NULL || rec->ssid[0] == '\0') {
+                continue;
+            }
+
+            wifi_fail_t fail = WIFI_FAIL_NONE;
+            if (WifiMgr_Connect(rec->ssid, rec->password, 10000, &fail) == ESP_OK) {
+                connected = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(300));
+        }
+
+        if (connected) {
+            ESP_LOGI(TAG, "auto connected \"%s\"", WifiMgr_GetSsid());
             xTaskCreate(time_sync_task, "time_sync", 4096, NULL, 4, NULL);
             vTaskDelete(NULL);
             return;
         }
-        vTaskDelay(pdMS_TO_TICKS(300));
-    }
 
-    ESP_LOGW(TAG, "auto connect failed for all saved wifi");
-    vTaskDelete(NULL);
+        if (!Provision_IsRunning()) {
+            /* 路由器可能还没启动，退避后重试，保证开机早于路由器时也能自动连上 */
+            ESP_LOGW(TAG, "auto connect failed, retry in 30s");
+            vTaskDelay(pdMS_TO_TICKS(30000));
+        }
+    }
 }
 
 /// <summary>刷新主界面时钟</summary>

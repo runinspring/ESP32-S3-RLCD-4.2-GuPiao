@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
 #include <freertos/semphr.h>
+#include <freertos/task.h>
 #include "wifi_mgr.h"
 
 #define TAG "WifiMgr"
@@ -17,6 +18,10 @@
 /* 配网热点固定密码 */
 #define PROV_AP_PASSWORD "12345678"
 
+/* 断线重连：首次等待、退避上限、单次连接超时 */
+#define RECONNECT_MIN_MS    2000
+#define RECONNECT_MAX_MS    30000
+#define RECONNECT_TIMEOUT_MS 10000
 
 #define BIT_STA_CONNECTED BIT0
 #define BIT_STA_FAILED    BIT1
@@ -31,6 +36,16 @@ static char s_ssid[33]  = {0};
 static bool s_ap_on     = false;
 static char s_ap_ssid[33] = {0};
 
+/* 断线自动重连状态 */
+static bool s_auto_reconnect   = true;   /* 是否允许自动重连（配网期间临时关闭） */
+static volatile bool s_connecting = false; /* 是否有连接流程正在进行 */
+static char s_target_ssid[33]  = {0};    /* 最近一次连接成功的网络，用于断线重连 */
+static char s_target_pass[65]  = {0};
+static SemaphoreHandle_t s_reconnect_sem = NULL;
+static TaskHandle_t s_reconnect_task = NULL;
+
+static void wifi_reconnect_task(void *arg);
+
 /// <summary>WiFi / IP 事件回调</summary>
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -39,6 +54,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_last_reason                    = e->reason;
         s_ip[0]                          = '\0';
         xEventGroupSetBits(s_event, BIT_STA_FAILED);
+
+        /* 非连接流程中的意外断线（如路由器重启）交给后台任务重连 */
+        if (s_auto_reconnect && !s_connecting && s_target_ssid[0] != '\0' &&
+            s_reconnect_sem != NULL) {
+            ESP_LOGW(TAG, "sta disconnected, reason=%u, will reconnect", e->reason);
+            xSemaphoreGive(s_reconnect_sem);
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
         snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&e->ip_info.ip));
@@ -76,6 +98,9 @@ esp_err_t WifiMgr_Init(void)
     if (s_lock == NULL) {
         s_lock = xSemaphoreCreateMutex();
     }
+    if (s_reconnect_sem == NULL) {
+        s_reconnect_sem = xSemaphoreCreateBinary();
+    }
 
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
@@ -98,6 +123,10 @@ esp_err_t WifiMgr_Init(void)
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+
+    if (s_reconnect_sem != NULL && s_reconnect_task == NULL) {
+        xTaskCreate(wifi_reconnect_task, "wifi_recon", 4096, NULL, 3, &s_reconnect_task);
+    }
 
     ESP_LOGI(TAG, "init done, AP SSID = %s", s_ap_ssid);
     return ESP_OK;
@@ -224,6 +253,7 @@ esp_err_t WifiMgr_Connect(const char *ssid, const char *password, int timeout_ms
     if (s_lock) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
     }
+    s_connecting = true;
 
     wifi_config_t sta_cfg = {};
     strncpy((char *)sta_cfg.sta.ssid, ssid, sizeof(sta_cfg.sta.ssid) - 1);
@@ -240,6 +270,7 @@ esp_err_t WifiMgr_Connect(const char *ssid, const char *password, int timeout_ms
         if (fail) {
             *fail = WIFI_FAIL_UNKNOWN;
         }
+        s_connecting = false;
         if (s_lock) {
             xSemaphoreGive(s_lock);
         }
@@ -275,6 +306,13 @@ esp_err_t WifiMgr_Connect(const char *ssid, const char *password, int timeout_ms
                     *fail = WIFI_FAIL_NONE;
                 }
                 strncpy(s_ssid, ssid, sizeof(s_ssid) - 1);
+                /* 记录成功连接的网络，断线后据此自动重连 */
+                strncpy(s_target_ssid, ssid, sizeof(s_target_ssid) - 1);
+                s_target_pass[0] = '\0';
+                if (password != NULL) {
+                    strncpy(s_target_pass, password, sizeof(s_target_pass) - 1);
+                }
+                s_connecting = false;
                 ESP_LOGI(TAG, "connected \"%s\", ip = %s", ssid, s_ip);
                 if (s_lock) {
                     xSemaphoreGive(s_lock);
@@ -297,6 +335,7 @@ esp_err_t WifiMgr_Connect(const char *ssid, const char *password, int timeout_ms
     }
 
     esp_wifi_disconnect();
+    s_connecting = false;
     if (fail) {
         *fail = result;
     }
@@ -308,8 +347,47 @@ esp_err_t WifiMgr_Connect(const char *ssid, const char *password, int timeout_ms
 
 void WifiMgr_Disconnect(void)
 {
+    /* 主动断开时关闭自动重连，避免又被后台任务连回去 */
+    s_auto_reconnect = false;
     esp_wifi_disconnect();
     s_ip[0] = '\0';
+}
+
+void WifiMgr_SetAutoReconnect(bool enable)
+{
+    s_auto_reconnect = enable;
+    if (enable && s_target_ssid[0] != '\0' && !WifiMgr_StaConnected() &&
+        s_reconnect_sem != NULL) {
+        xSemaphoreGive(s_reconnect_sem);
+    }
+}
+
+/// <summary>断线重连任务：按指数退避反复尝试恢复最近一次连接成功的网络</summary>
+static void wifi_reconnect_task(void *arg)
+{
+    for (;;) {
+        xSemaphoreTake(s_reconnect_sem, portMAX_DELAY);
+
+        uint32_t delay_ms = RECONNECT_MIN_MS;
+        while (s_auto_reconnect && s_target_ssid[0] != '\0' && !WifiMgr_StaConnected()) {
+            vTaskDelay(pdMS_TO_TICKS(delay_ms));
+            if (!s_auto_reconnect || s_target_ssid[0] == '\0' || WifiMgr_StaConnected()) {
+                break;
+            }
+
+            ESP_LOGI(TAG, "reconnecting \"%s\"", s_target_ssid);
+            wifi_fail_t fail = WIFI_FAIL_NONE;
+            if (WifiMgr_Connect(s_target_ssid, s_target_pass, RECONNECT_TIMEOUT_MS, &fail) ==
+                ESP_OK) {
+                ESP_LOGI(TAG, "reconnect ok, ip = %s", s_ip);
+                break;
+            }
+
+            ESP_LOGW(TAG, "reconnect failed: %s, next try in %u ms", WifiMgr_ReasonText(fail),
+                     (unsigned)delay_ms);
+            delay_ms = (delay_ms < RECONNECT_MAX_MS / 2) ? delay_ms * 2 : RECONNECT_MAX_MS;
+        }
+    }
 }
 
 const char *WifiMgr_ReasonText(wifi_fail_t fail)

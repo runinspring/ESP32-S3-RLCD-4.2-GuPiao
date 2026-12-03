@@ -55,5 +55,8 @@ esp_err_t WifiMgr_Connect(const char *ssid, const char *password, int timeout_ms
 /// <summary>断开 STA 连接且不再自动重连</summary>
 void WifiMgr_Disconnect(void);
 
+/// <summary>开关断线自动重连（配网期间可临时关闭），重新开启时会立即补一次重连</summary>
+void WifiMgr_SetAutoReconnect(bool enable);
+
 /// <summary>失败原因转中文提示</summary>
 const char *WifiMgr_ReasonText(wifi_fail_t fail);

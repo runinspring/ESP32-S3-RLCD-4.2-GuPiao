@@ -677,9 +677,12 @@ esp_err_t Provision_Start(void)
     /* 未连接路由器时开启热点，供手机直连 */
     bool sta_ok = WifiMgr_StaConnected();
     if (!sta_ok) {
+        /* 配网期间暂停后台断线重连，避免与扫描 / 连接流程抢占 WiFi */
+        WifiMgr_SetAutoReconnect(false);
         esp_err_t err = WifiMgr_StartAp();
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "start softap failed");
+            WifiMgr_SetAutoReconnect(true);
             return err;
         }
     }
@@ -708,6 +711,7 @@ esp_err_t Provision_Start(void)
         ESP_LOGE(TAG, "httpd start failed");
         if (!sta_ok) {
             WifiMgr_StopAp();
+            WifiMgr_SetAutoReconnect(true);
         }
         s_server = NULL;
         return ESP_FAIL;
@@ -760,6 +764,9 @@ void Provision_Stop(void)
     s_info.ap_mode = false;
     s_info.counter++;
     prov_unlock();
+
+    /* 配网结束后恢复断线自动重连 */
+    WifiMgr_SetAutoReconnect(true);
 
     ESP_LOGI(TAG, "provision stopped");
 }
